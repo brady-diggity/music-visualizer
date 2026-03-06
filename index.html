@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spotify Visualizer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    :root {
+      --accent: #1db954;
+      --text-primary: #ffffff;
+      --text-secondary: rgba(255,255,255,0.55);
+      --bg: #0a0a0a;
+      --progress-color: rgba(255,255,255,0.6);
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text-primary);
+      font-family: 'JetBrains Mono', 'Courier New', monospace;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* ─── Background blur ─── */
+    #bg-blur {
+      position: fixed;
+      inset: 0;
+      background-size: cover;
+      background-position: center;
+      filter: blur(80px) brightness(0.18) saturate(1.4);
+      transform: scale(1.15);
+      transition: background-image 1.2s ease;
+      z-index: 0;
+    }
+
+    /* ─── WebGL canvas ─── */
+    #visualizer-canvas {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      display: block;
+    }
+
+    /* ─── Album art + track info block (bottom right, playing only) ─── */
+    #album-art-wrapper {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      z-index: 3;
+      display: none;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+      pointer-events: none;
+    }
+
+    #album-art-img {
+      width: 72px;
+      height: 72px;
+      border-radius: 6px;
+      object-fit: cover;
+      display: block;
+      transition: transform 0.05s ease-out;
+    }
+
+    #track-info {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 4px;
+    }
+
+    #track-name {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-primary);
+      max-width: 200px;
+      text-align: right;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    #artist-name {
+      font-size: 11px;
+      font-weight: 400;
+      color: var(--text-secondary);
+      max-width: 200px;
+      text-align: right;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* ─── Controls row: mode label + [M] + [D] (top right, playing only) ─── */
+    #controls {
+      position: fixed;
+      top: 20px;
+      right: 20px;
+      z-index: 4;
+      display: none;
+      align-items: center;
+      gap: 10px;
+      pointer-events: auto;
+    }
+
+    #mode-label {
+      font-size: 11px;
+      font-weight: 400;
+      letter-spacing: 0.10em;
+      text-transform: uppercase;
+      color: rgba(255,255,255,0.65);
+    }
+
+    #mode-btn,
+    #dash-btn {
+      width: 28px;
+      height: 28px;
+      border: 1px solid rgba(255,255,255,0.3);
+      border-radius: 4px;
+      background: transparent;
+      color: rgba(255,255,255,0.65);
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      letter-spacing: 0;
+      transition: border-color 0.15s, color 0.15s;
+      padding: 0;
+    }
+
+    #mode-btn:hover,
+    #dash-btn:hover {
+      border-color: rgba(255,255,255,0.7);
+      color: rgba(255,255,255,0.9);
+    }
+
+    /* ─── Mode transition flash overlay ─── */
+    #mode-overlay {
+      position: fixed;
+      inset: 0;
+      background: #000;
+      z-index: 10;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.18s ease;
+    }
+
+    /* ─── Mode name toast (brief confirmation) ─── */
+    #mode-toast {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 5;
+      font-size: 0.72rem;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: rgba(255,255,255,0.72);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.35s ease;
+    }
+
+    /* ─── UI overlay (auth + idle screens) ─── */
+    #ui {
+      position: fixed;
+      inset: 0;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+
+    /* ─── Auth screen ─── */
+    #auth-screen {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 24px;
+      pointer-events: auto;
+    }
+
+    #auth-screen .logo {
+      width: 64px;
+      height: 64px;
+      opacity: 0.9;
+    }
+
+    #auth-screen h1 {
+      font-size: 1.6rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    #auth-screen p {
+      font-size: 0.95rem;
+      color: var(--text-secondary);
+      text-align: center;
+      max-width: 320px;
+      line-height: 1.5;
+    }
+
+    #connect-btn {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 14px 32px;
+      border-radius: 50px;
+      border: none;
+      background: var(--accent);
+      color: #000;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 1rem;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      cursor: pointer;
+      transition: transform 0.15s, opacity 0.15s;
+    }
+    #connect-btn:hover  { transform: scale(1.04); opacity: 0.92; }
+    #connect-btn:active { transform: scale(0.98); }
+
+    /* ─── Idle screen ─── */
+    #idle-screen {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+    #idle-screen .idle-icon {
+      width: 48px;
+      height: 48px;
+      opacity: 0.4;
+      animation: pulse 2.4s ease-in-out infinite;
+    }
+    #idle-screen p {
+      font-size: 1rem;
+      color: var(--text-secondary);
+      letter-spacing: 0.02em;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 0.3; transform: scale(1); }
+      50%       { opacity: 0.6; transform: scale(1.08); }
+    }
+
+    /* ─── Progress bar: 2px, flush bottom, no timestamps ─── */
+    #progress-bar-bg {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: rgba(255,255,255,0.10);
+      display: none;
+      z-index: 3;
+    }
+
+    #progress-bar-fill {
+      height: 100%;
+      background: var(--progress-color);
+      width: 0%;
+      transition: width 0.5s linear;
+    }
+
+    /* ═══════════════════════════════════════════════════════════
+       DATA DASHBOARD OVERLAY
+    ═══════════════════════════════════════════════════════════ */
+
+    #dashboard {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      display: none;
+      flex-direction: column;
+      background: rgba(0,0,0,0.87);
+      font-family: 'JetBrains Mono', 'Courier New', monospace;
+      color: hsl(var(--mood-h, 230), 75%, 68%);
+      --mood-h: 230;
+      --mood-color: hsl(var(--mood-h), 75%, 68%);
+      --border: rgba(255,255,255,0.07);
+      overflow: hidden;
+    }
+
+    /* Scan-line texture overlay */
+    #dashboard::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: repeating-linear-gradient(
+        0deg,
+        rgba(0,0,0,0)    0px,
+        rgba(0,0,0,0)    2px,
+        rgba(0,0,0,0.04) 2px,
+        rgba(0,0,0,0.04) 4px
+      );
+      pointer-events: none;
+      z-index: 100;
+    }
+
+    /* ── Timeline (top row) ── */
+    #db-tl-wrap {
+      position: relative;
+      flex-shrink: 0;
+      border-bottom: 1px solid var(--border);
+    }
+    #db-timeline {
+      display: block;
+      width: 100%;
+      height: 120px;
+    }
+
+    /* ── Main 3-column area ── */
+    #db-main {
+      display: flex;
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    /* ── Left column (pitch + timbre) ── */
+    #db-left {
+      width: 290px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      border-right: 1px solid var(--border);
+      overflow: hidden;
+    }
+
+    #db-pitch {
+      display: block;
+      width: 100%;
+      aspect-ratio: 1;
+      max-height: 220px;
+      flex-shrink: 0;
+    }
+
+    #db-timbre {
+      flex: 1;
+      overflow-y: auto;
+      padding: 4px 8px;
+    }
+
+    .db-timbre-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 3px;
+    }
+    .db-timbre-label {
+      font-size: 0.6rem;
+      color: rgba(255,255,255,0.35);
+      width: 80px;
+      flex-shrink: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .db-timbre-track {
+      flex: 1;
+      height: 10px;
+      background: rgba(255,255,255,0.06);
+      border-radius: 2px;
+      display: flex;
+      overflow: hidden;
+      position: relative;
+    }
+    .db-timbre-track::after {
+      content: '';
+      position: absolute;
+      left: 50%;
+      top: 0; bottom: 0;
+      width: 1px;
+      background: rgba(255,255,255,0.15);
+    }
+    .db-timbre-neg {
+      height: 100%;
+      width: 0%;
+      transition: width 0.18s ease;
+      margin-left: auto;
+      border-radius: 2px 0 0 2px;
+    }
+    .db-timbre-pos {
+      height: 100%;
+      width: 0%;
+      transition: width 0.18s ease;
+      border-radius: 0 2px 2px 0;
+    }
+
+    /* ── Center column ── */
+    #db-center {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      border-right: 1px solid var(--border);
+      overflow: hidden;
+      min-width: 0;
+    }
+
+    #db-section-info {
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    #db-section-num {
+      font-size: 0.75rem;
+      font-weight: 700;
+      color: var(--mood-color);
+      margin-bottom: 4px;
+    }
+    #db-section-progress-wrap {
+      width: 100%;
+      height: 3px;
+      background: rgba(255,255,255,0.1);
+      border-radius: 2px;
+      overflow: hidden;
+      margin-bottom: 5px;
+    }
+    #db-section-progress {
+      height: 100%;
+      width: 0%;
+      background: var(--mood-color);
+      border-radius: 2px;
+      transition: width 0.1s linear;
+    }
+    #db-section-meta {
+      font-size: 0.65rem;
+      color: rgba(255,255,255,0.55);
+      letter-spacing: 0.08em;
+    }
+    #db-section-next {
+      font-size: 0.6rem;
+      color: rgba(255,255,255,0.3);
+      margin-top: 2px;
+    }
+
+    /* Mapping table */
+    #db-mapping {
+      flex: 1;
+      overflow-y: auto;
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.65rem;
+    }
+    #db-mapping thead th {
+      padding: 5px 8px;
+      text-align: left;
+      font-size: 0.6rem;
+      letter-spacing: 0.1em;
+      color: rgba(255,255,255,0.3);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      background: rgba(0,0,0,0.6);
+    }
+    #db-mapping tbody tr {
+      border-bottom: 1px solid rgba(255,255,255,0.04);
+      transition: background 0.12s ease, border-color 0.12s ease;
+      border-left: 2px solid transparent;
+    }
+    #db-mapping tbody tr:hover {
+      background: rgba(255,255,255,0.04);
+    }
+    #db-mapping td {
+      padding: 4px 8px;
+      vertical-align: middle;
+    }
+    .db-map-param  { color: rgba(255,255,255,0.65); }
+    .db-map-source { color: rgba(255,255,255,0.35); font-size: 0.6rem; }
+    .db-map-value  {
+      color: var(--mood-color);
+      text-align: right;
+      font-weight: 600;
+      transition: color 0.08s, font-weight 0.08s;
+    }
+
+    /* ── Right column (live readouts) ── */
+    #db-right {
+      width: 230px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    #db-readouts {
+      flex: 1;
+      overflow-y: auto;
+      padding: 4px 0;
+    }
+
+    .db-readout {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      padding: 5px 12px;
+      border-bottom: 1px solid rgba(255,255,255,0.04);
+    }
+    .db-ro-label {
+      font-size: 0.6rem;
+      letter-spacing: 0.1em;
+      color: rgba(255,255,255,0.3);
+      flex-shrink: 0;
+    }
+    .db-ro-value {
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--mood-color);
+      transition: color 0.08s, text-shadow 0.08s;
+      text-align: right;
+    }
+
+    /* ── Shared section header label ── */
+    .db-section-hdr {
+      font-size: 0.58rem;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: rgba(255,255,255,0.2);
+      padding: 4px 8px 3px;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Blurred background (shows through transparent Three.js canvas) -->
+  <div id="bg-blur"></div>
+
+  <!-- Three.js WebGL canvas -->
+  <canvas id="visualizer-canvas"></canvas>
+
+  <!-- Album art + track info block (bottom right, playing state only) -->
+  <div id="album-art-wrapper">
+    <img id="album-art-img" alt="" crossorigin="anonymous" />
+    <div id="track-info">
+      <div id="track-name">—</div>
+      <div id="artist-name">—</div>
+    </div>
+  </div>
+
+  <!-- Controls: mode label + [M] + [D] (top right, playing state only) -->
+  <div id="controls">
+    <span id="mode-label">Radial</span>
+    <button id="mode-btn">M</button>
+    <button id="dash-btn">D</button>
+  </div>
+
+  <!-- Mode transition flash overlay -->
+  <div id="mode-overlay"></div>
+
+  <!-- Mode name toast (brief confirmation on switch) -->
+  <div id="mode-toast"></div>
+
+  <!-- UI overlay (auth + idle) -->
+  <div id="ui">
+
+    <!-- Auth -->
+    <div id="auth-screen">
+      <svg class="logo" viewBox="0 0 168 168" xmlns="http://www.w3.org/2000/svg">
+        <path fill="#1DB954" d="M84 0C37.6 0 0 37.6 0 84s37.6 84 84 84 84-37.6 84-84S130.4 0 84 0zm38.5 121.1c-1.5 2.5-4.8 3.3-7.3 1.8-20-12.2-45.1-15-74.8-8.2-2.9.7-5.7-1.1-6.4-4-.7-2.9 1.1-5.7 4-6.4 32.5-7.4 60.3-4.2 82.7 9.5 2.6 1.5 3.4 4.8 1.8 7.3zm10.3-22.7c-1.9 3.1-6 4.1-9.1 2.2-22.8-14-57.6-18-84.7-9.8-3.5 1-7.1-1-8.1-4.5-1-3.5 1-7.1 4.5-8.1 30.8-9.4 69.1-4.8 95.1 11.1 3.1 1.9 4.1 6 2.3 9.1zm.9-23.6c-27.4-16.3-72.6-17.8-98.8-9.8-4.2 1.3-8.6-1.1-9.8-5.2-1.3-4.2 1.1-8.6 5.2-9.8 30-9.1 79.8-7.4 111.3 11.4 3.8 2.2 5 7.1 2.8 10.8-2.2 3.8-7.1 5.1-10.7 2.6z"/>
+      </svg>
+      <h1>Spotify Visualizer</h1>
+      <p>Connect your Spotify account to see a real-time visual experience synced to your music.</p>
+      <button id="connect-btn">
+        <svg width="20" height="20" viewBox="0 0 168 168" xmlns="http://www.w3.org/2000/svg">
+          <path fill="#000" d="M84 0C37.6 0 0 37.6 0 84s37.6 84 84 84 84-37.6 84-84S130.4 0 84 0zm38.5 121.1c-1.5 2.5-4.8 3.3-7.3 1.8-20-12.2-45.1-15-74.8-8.2-2.9.7-5.7-1.1-6.4-4-.7-2.9 1.1-5.7 4-6.4 32.5-7.4 60.3-4.2 82.7 9.5 2.6 1.5 3.4 4.8 1.8 7.3zm10.3-22.7c-1.9 3.1-6 4.1-9.1 2.2-22.8-14-57.6-18-84.7-9.8-3.5 1-7.1-1-8.1-4.5-1-3.5 1-7.1 4.5-8.1 30.8-9.4 69.1-4.8 95.1 11.1 3.1 1.9 4.1 6 2.3 9.1zm.9-23.6c-27.4-16.3-72.6-17.8-98.8-9.8-4.2 1.3-8.6-1.1-9.8-5.2-1.3-4.2 1.1-8.6 5.2-9.8 30-9.1 79.8-7.4 111.3 11.4 3.8 2.2 5 7.1 2.8 10.8-2.2 3.8-7.1 5.1-10.7 2.6z"/>
+        </svg>
+        Connect Spotify
+      </button>
+    </div>
+
+    <!-- Idle -->
+    <div id="idle-screen">
+      <svg class="idle-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <circle cx="12" cy="12" r="10" stroke="white" stroke-width="1.5"/>
+        <path d="M9 12h6M12 9v6" stroke="white" stroke-width="1.5" stroke-linecap="round"/>
+      </svg>
+      <p>Nothing playing — start a track in Spotify</p>
+    </div>
+
+  </div>
+
+  <!-- Progress bar: 2px, flush bottom, OKLCH mood fill, no timestamps -->
+  <div id="progress-bar-bg">
+    <div id="progress-bar-fill"></div>
+  </div>
+
+  <!-- Data Dashboard Overlay (D key toggle) -->
+  <div id="dashboard">
+    <div id="db-tl-wrap">
+      <canvas id="db-timeline"></canvas>
+    </div>
+    <div id="db-main">
+      <div id="db-left">
+        <div class="db-section-hdr">PITCH VECTOR</div>
+        <canvas id="db-pitch"></canvas>
+        <div class="db-section-hdr">TIMBRE VECTOR</div>
+        <div id="db-timbre"></div>
+      </div>
+      <div id="db-center">
+        <div class="db-section-hdr">SECTION</div>
+        <div id="db-section-info">
+          <div id="db-section-num"></div>
+          <div id="db-section-progress-wrap"><div id="db-section-progress"></div></div>
+          <div id="db-section-meta"></div>
+          <div id="db-section-next"></div>
+        </div>
+        <div class="db-section-hdr">ACTIVE MAPPINGS</div>
+        <table id="db-mapping">
+          <thead><tr><th>VISUAL PARAM</th><th>DATA SOURCE</th><th>VALUE</th></tr></thead>
+          <tbody id="db-mapping-body"></tbody>
+        </table>
+      </div>
+      <div id="db-right">
+        <div class="db-section-hdr">LIVE READOUTS</div>
+        <div id="db-readouts"></div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/main.js"></script>
+</body>
+</html>

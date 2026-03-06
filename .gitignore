@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+
+# Environment variables (contains Spotify Client ID)
+.env
+.env.local
+.env.*.local
+
+# Build output
+dist/
+
+# Vite cache
+.vite/
+
+# macOS
+.DS_Store
+
+# Large media (tracked via Git LFS instead)
+*.mp4
